@@ -6,6 +6,15 @@ import AppKit
 enum Direction: String, Codable {
     case left, right, up, down
 
+    var opposite: Direction {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .up: .down
+        case .down: .up
+        }
+    }
+
     var displayName: String {
         switch self {
         case .left: "Left"

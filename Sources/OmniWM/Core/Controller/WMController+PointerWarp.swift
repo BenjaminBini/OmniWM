@@ -49,15 +49,22 @@ extension WMController {
     }
 
     func publishPointerEdgeTopology() {
+        guard isEnabled, workspaceManager.monitors.count > 1, warpsPointer || pointerEdgeBarrier.isStarted,
+              !mouseEventHandler.isInputSuppressed
+        else { return pointerEdgeBarrier.withdrawTopology() }
+        pointerEdgeBarrier.publish(makePointerEdgeTopology())
+    }
+
+    var pointerEdgeTopology: PointerEdgeTopology {
+        let published = pointerEdgeBarrier.topology
+        return published.isEnabled ? published : makePointerEdgeTopology()
+    }
+
+    private func makePointerEdgeTopology() -> PointerEdgeTopology {
         let monitors = workspaceManager.monitors
         var topology = PointerEdgeTopology()
-        topology.isEnabled = isEnabled && (warpsPointer || pointerEdgeBarrier.isStarted)
-            && monitors.count > 1 && !mouseEventHandler.isInputSuppressed
+        topology.isEnabled = true
         topology.warpsPointer = warpsPointer
-        guard topology.isEnabled else {
-            pointerEdgeBarrier.publish(topology)
-            return
-        }
         topology.margin = CGFloat(settings.pointer.margin)
         topology.alignment = settings.pointer.crossingAlignment
         topology.flipY = NSScreen.screens.first?.frame.maxY ?? 0
@@ -70,6 +77,10 @@ extension WMController {
         }
         let fins = surfaceReconciler.pointerEdgeFinSpans()
         let grid = workspaceManager.monitorRoutingGrid()
+        topology.followsDesk = grid == nil
+        let published = pointerEdgeBarrier.topology
+        let isKnown = topology.followsDesk && published.followsDesk && published.monitors == monitors
+        if isKnown { topology.splits = published.splits }
         for monitor in monitors {
             for direction in [Direction.left, .right, .up, .down] {
                 let side: ParkingEdgeMaskKey.Side = switch direction {
@@ -78,13 +89,19 @@ extension WMController {
                 case .up: .top
                 case .down: .bottom
                 }
-                let target = workspaceManager.adjacentMonitor(from: monitor.id, direction: direction, grid: grid)
+                let key = PointerEdgeTopology.EdgeKey(monitorId: monitor.id, direction: direction)
+                let target = isKnown ? published.edges[key]?.target
+                    : workspaceManager.adjacentMonitor(from: monitor.id, direction: direction, grid: grid)
                 let fin = fins[ParkingEdgeMaskKey(monitorId: monitor.id, side: side)]
                 guard target != nil || fin != nil else { continue }
-                topology.edges[.init(monitorId: monitor.id, direction: direction)] = .init(target: target, finSpan: fin)
+                topology.edges[key] = .init(target: target, finSpan: fin)
+                guard topology.followsDesk, !isKnown else { continue }
+                let parts = MonitorRouting.sharedParts(of: monitor, direction: direction, among: monitors)
+                guard !parts.isEmpty else { continue }
+                topology.splits[key] = parts.map { .init($0, from: monitor, direction: direction) }
             }
         }
-        pointerEdgeBarrier.publish(topology)
+        return topology
     }
 
     func screen(for monitorId: Monitor.ID) -> NSScreen? {

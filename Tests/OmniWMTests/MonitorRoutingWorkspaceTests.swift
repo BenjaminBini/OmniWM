@@ -157,20 +157,123 @@ final class MonitorRoutingWorkspaceTests: XCTestCase {
     func testADisplayNoDirectionLeadsToIsNoticed() {
         let manager = WorkspaceManager(settings: makeSettings())
         let size = CGSize(width: 1920, height: 1080)
+        let step = size.height / 2
         let main = makeMonitor(1, "Main", CGRect(origin: .zero, size: size))
-        let above = makeMonitor(2, "Above", main.frame.offsetBy(dx: size.height, dy: size.height))
-        let right = makeMonitor(3, "Right", main.frame.offsetBy(dx: size.width, dy: -size.height / 3))
-        let displays = [main, above, right]
+        let above = makeMonitor(2, "Above", main.frame.offsetBy(dx: 4 * step, dy: 2 * step))
+        let below = makeMonitor(3, "Below", main.frame.offsetBy(dx: 3 * step, dy: -2 * step))
+        let displays = [main, above, below]
         manager.applyMonitorConfigurationChange(displays)
 
-        for source in [main, above] {
-            for direction in [Direction.left, .right, .up, .down] {
-                XCTAssertNotEqual(manager.adjacentMonitor(from: source.id, direction: direction)?.id, right.id)
+        XCTAssertFalse(manager.reachesEveryDisplay(displays))
+        for pair in [[main, above], [main, below], [above, below]] {
+            XCTAssertTrue(manager.reachesEveryDisplay(pair))
+        }
+    }
+
+    func testDirectionsFollowTheSidesDisplaysShare() {
+        for external in [CGSize(width: 1920, height: 1080), CGSize(width: 2560, height: 1440)] {
+            for arranged in [false, true] {
+                let desk = LaptopBelowTwoDisplays(external: external, arranged: arranged)
+                let manager = WorkspaceManager(settings: makeSettings())
+                manager.applyMonitorConfigurationChange(desk.displays)
+                let neighbors: [(Monitor, Direction, Monitor?)] = [
+                    (desk.left, .right, desk.right), (desk.left, .down, desk.laptop),
+                    (desk.left, .left, nil), (desk.left, .up, nil),
+                    (desk.right, .left, desk.left), (desk.right, .down, desk.laptop),
+                    (desk.right, .right, nil), (desk.right, .up, nil),
+                    (desk.laptop, .up, desk.left), (desk.laptop, .down, nil)
+                ]
+                for (source, direction, neighbor) in neighbors {
+                    XCTAssertEqual(
+                        manager.adjacentMonitor(from: source.id, direction: direction)?.id, neighbor?.id,
+                        "\(source.name) \(direction) at \(external), arranged \(arranged)"
+                    )
+                }
+                XCTAssertTrue(manager.reachesEveryDisplay(desk.displays))
             }
         }
-        XCTAssertNotNil(manager.adjacentMonitor(from: right.id, direction: .left))
-        XCTAssertFalse(manager.reachesEveryDisplay(displays))
-        XCTAssertTrue(manager.reachesEveryDisplay([main, right]))
+    }
+
+    func testTheNearestDisplayOnASideComesFirstThenTheOneThatSharesMore() {
+        let size = CGSize(width: 1920, height: 1080)
+        let main = makeMonitor(1, "Main", CGRect(origin: .zero, size: size))
+        let lower = makeMonitor(2, "Lower", main.frame.offsetBy(dx: size.width, dy: -size.height / 3))
+        let upper = makeMonitor(3, "Upper", lower.frame.offsetBy(dx: 0, dy: size.height))
+        let behind = makeMonitor(4, "Behind", main.frame.offsetBy(dx: 2 * size.width, dy: 0))
+        let manager = WorkspaceManager(settings: makeSettings())
+        manager.applyMonitorConfigurationChange([upper, behind, lower, main])
+
+        XCTAssertEqual(
+            MonitorRouting.neighbors(of: main, direction: .right, among: manager.monitors)
+                .map { manager.monitors[$0.index].id },
+            [lower.id, upper.id, behind.id]
+        )
+        XCTAssertEqual(manager.adjacentMonitor(from: main.id, direction: .right)?.id, lower.id)
+        for (display, neighbor) in [(lower, main), (upper, main), (behind, lower)] {
+            XCTAssertEqual(manager.adjacentMonitor(from: display.id, direction: .left)?.id, neighbor.id)
+        }
+    }
+
+    func testACustomMapDecidesAloneWhereAnEdgeLeads() {
+        let desk = LaptopBelowTwoDisplays()
+        let topology = PointerEdgeTopology.leading(between: desk.displays) { settings in
+            settings.monitors.routingMode = .custom
+            settings.monitors.arrangements = [MonitorArrangement(monitors: [
+                routing(1, "Left", 0, 0), routing(2, "Right", 1, 0), routing(3, "Laptop", 1, 1)
+            ])]
+        }
+
+        XCTAssertEqual(topology.edges[.init(monitorId: desk.laptop.id, direction: .up)]?.target?.id, desk.right.id)
+        XCTAssertTrue(topology.splits.isEmpty)
+    }
+
+    func testSwitchingToACustomMapAndBackWorksOutEveryEdgeAgain() {
+        let desk = LaptopBelowTwoDisplays()
+        let controller = WindowAdmissionTestSupport.controller(prefix: "PointerEdgeTopology")
+        controller.settings.pointer.enabled = true
+        controller.settings.monitors.arrangements = [MonitorArrangement(monitors: [
+            routing(1, "Left", 0, 0), routing(2, "Right", 1, 0), routing(3, "Laptop", 1, 1)
+        ])]
+        controller.workspaceManager.applyMonitorConfigurationChange(desk.displays)
+        let below = PointerEdgeTopology.EdgeKey(monitorId: desk.left.id, direction: .down)
+        for mode in [MonitorRoutingMode.macOS, .custom, .macOS] {
+            controller.settings.monitors.routingMode = mode
+            controller.publishPointerEdgeTopology()
+            let published = controller.pointerEdgeBarrier.topology
+            XCTAssertTrue(published.isEnabled)
+            XCTAssertEqual(published.splits.isEmpty, mode == .custom)
+            XCTAssertEqual(published.edges[below]?.target?.id, mode == .custom ? nil : desk.laptop.id)
+        }
+    }
+
+    func testTheEdgesAreWithdrawnOnceNothingUsesThem() {
+        let desk = LaptopBelowTwoDisplays()
+        let controller = WindowAdmissionTestSupport.controller(prefix: "PointerEdgeTopology")
+        func publishes(_ displays: [Monitor], warping: Bool) -> Bool {
+            controller.settings.pointer.enabled = warping
+            controller.workspaceManager.applyMonitorConfigurationChange(displays)
+            controller.publishPointerEdgeTopology()
+            return controller.pointerEdgeBarrier.topology.isEnabled
+        }
+        XCTAssertTrue(publishes(desk.displays, warping: true))
+        XCTAssertFalse(publishes(desk.displays, warping: false))
+        XCTAssertTrue(publishes(desk.displays, warping: true))
+        XCTAssertFalse(publishes([desk.left], warping: true))
+    }
+
+    func testOnlyASideTwoDisplaysShareIsSplit() {
+        let first = makeMonitor(1, "First", CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let second = makeMonitor(2, "Second", CGRect(x: first.frame.maxX, y: 0, width: 2560, height: 1440))
+        let third = makeMonitor(3, "Third", second.frame.offsetBy(dx: second.frame.width, dy: 0))
+        XCTAssertTrue(PointerEdgeTopology.leading(between: [first, second, third]).splits.isEmpty)
+
+        let low = makeMonitor(4, "Low", CGRect(x: third.frame.maxX, y: 0, width: 1920, height: 1080))
+        let behind = makeMonitor(5, "Behind", third.frame.offsetBy(dx: third.frame.width + low.frame.width, dy: 0))
+        let parts = MonitorRouting.sharedParts(of: third, direction: .right, among: [third, low, behind])
+        XCTAssertEqual(parts.map(\.monitor.id), [low.id, behind.id])
+        XCTAssertEqual(parts.map(\.span), [
+            third.frame.minY ... low.frame.maxY, low.frame.maxY ... third.frame.maxY
+        ])
     }
 
     func testStoredFloatingFramesMoveWithTheirDisplay() throws {

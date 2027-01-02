@@ -49,10 +49,12 @@ struct LiveDragHold: Equatable, Sendable {
         let maximum = horizontal ? frame.maxX : frame.maxY
         let motion = horizontal ? motionX : motionY
         let overshoot = positive ? primary - maximum : minimum - primary
+        let crossing = MouseWarpGeometry.crossing(toward: direction, location: location, frame: frame)
         guard overshoot <= abs(motion) + inset,
               secondary >= (horizontal ? frame.minY : frame.minX),
               secondary <= (horizontal ? frame.maxY : frame.maxX),
-              let target = topology.edges[.init(monitorId: source.id, direction: direction)]?.target,
+              let target = topology.route(for: crossing, from: source.id)?.target
+              ?? topology.edges[.init(monitorId: source.id, direction: direction)]?.target,
               topology.warpsPointer || Self.shares(target.frame, frame, direction, at: secondary)
         else {
             push = Push()
@@ -73,13 +75,8 @@ struct LiveDragHold: Equatable, Sendable {
             let past = positive ? max(primary, maximum) : min(primary, minimum - 1)
             return .letThrough(horizontal ? CGPoint(x: past, y: secondary) : CGPoint(x: secondary, y: past))
         }
-        let zone = MouseWarpGeometry.crossing(toward: direction, location: held, frame: frame)
-        return .cross(
-            destination: MouseWarpGeometry.destinationPoint(
-                from: source, to: target, crossing: zone, alignment: topology.alignment, margin: topology.margin
-            ),
-            target: target.id
-        )
+        guard let landing = topology.landing(for: crossing, from: source) else { return .pass }
+        return .cross(destination: landing.point, target: landing.target.id)
     }
 
     private func heldDirection(at location: CGPoint, in frame: CGRect, inset: CGFloat) -> Direction? {
@@ -173,6 +170,12 @@ final class PointerEdgeBarrier: Sendable {
 
     func publish(_ topology: PointerEdgeTopology) {
         state.withLock { $0.topology = topology }
+    }
+
+    func withdrawTopology() {
+        state.withLock { current in
+            if current.topology.isEnabled { current.topology.isEnabled = false }
+        }
     }
 
     var requestedPlacement: CGEventTapPlacement {

@@ -171,6 +171,9 @@ extension WorkspaceManager {
     private static func macOSAdjacentMonitor(
         from current: Monitor, direction: Direction, wrapAround: Bool, among monitors: [Monitor]
     ) -> Monitor? {
+        if let neighbor = MonitorRouting.nearestNeighbor(of: current, direction: direction, among: monitors) {
+            return neighbor
+        }
         let others = monitors.filter { $0.id != current.id }
         guard !others.isEmpty else { return nil }
 

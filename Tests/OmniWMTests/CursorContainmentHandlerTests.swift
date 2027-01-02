@@ -223,6 +223,66 @@ final class CursorContainmentHandlerTests: XCTestCase {
         )
     }
 
+    func testTheFallbackAlsoFollowsTheDisplayAboveThePointer() throws {
+        let desk = LaptopBelowTwoDisplays()
+        let settings = makeSettings()
+        settings.pointer.enabled = true
+        let controller = WMController(settings: settings)
+        controller.workspaceManager.applyMonitorConfigurationChange(desk.displays)
+        let handler = controller.mouseWarpHandler
+        handler.activeDisplayBounds = { _ in .infinite }
+        handler.postMouseMovedEvent = { _ in }
+        defer { handler.resetTransientState() }
+        for (share, target) in [(CGFloat(0.25), desk.left), (0.75, desk.right)] {
+            var warped: [CGPoint] = []
+            handler.warpCursor = {
+                warped.append($0)
+                return .success
+            }
+            handler.resetTransientState()
+            handler.handleMouseWarpMoved(at: CGPoint(
+                x: desk.laptop.frame.minX + share * desk.laptop.frame.width, y: desk.laptop.frame.maxY - 1
+            ))
+            let point = ScreenCoordinateSpace.toAppKit(point: try XCTUnwrap(warped.first))
+            XCTAssertTrue(target.frame.contains(point), "\(target.name)")
+            XCTAssertEqual(handler.state.lastMonitorId, target.id)
+        }
+    }
+
+    func testTheFallbackOnlyLeadsBackOnceThePointerTurnsAround() {
+        let desk = LaptopBelowTwoDisplays()
+        for alignment in MouseWarpAlignment.allCases {
+            let settings = makeSettings()
+            settings.pointer.enabled = true
+            settings.pointer.margin = 4
+            settings.pointer.crossingAlignment = alignment
+            let controller = WMController(settings: settings)
+            controller.workspaceManager.applyMonitorConfigurationChange(desk.displays)
+            let handler = controller.mouseWarpHandler
+            handler.activeDisplayBounds = { _ in .infinite }
+            handler.postMouseMovedEvent = { _ in }
+            defer { handler.resetTransientState() }
+            for (share, target) in [(CGFloat(0.25), desk.left), (0.75, desk.right)] {
+                var warps = 0
+                handler.warpCursor = { _ in
+                    warps += 1
+                    return .success
+                }
+                let x = desk.laptop.frame.minX + share * desk.laptop.frame.width
+                handler.resetTransientState()
+                for (along, step) in [(0, -5), (0, 1), (0, 2), (0, 2), (7, 2), (9, 3)] as [(CGFloat, CGFloat)] {
+                    handler.handleMouseWarpMoved(at: CGPoint(x: x + along, y: target.frame.minY + step))
+                }
+                XCTAssertEqual(warps, 0)
+                XCTAssertEqual(handler.state.lastMonitorId, target.id)
+
+                handler.handleMouseWarpMoved(at: CGPoint(x: x, y: target.frame.minY + 1))
+                XCTAssertEqual(warps, 1)
+                XCTAssertEqual(handler.state.lastMonitorId, desk.laptop.id)
+            }
+        }
+    }
+
     func testRoutedSameMonitorEdgeTeleportStillWorksWithContainmentEnabled() {
         let fixture = makeFixture(margin: 2)
         var warped: [CGPoint] = []
@@ -525,6 +585,30 @@ extension CursorContainmentHandlerTests {
 
         XCTAssertTrue(warped.isEmpty)
         XCTAssertEqual(fixture.handler.state.lastMonitorId, fixture.top.id)
+    }
+
+    func testAnArrivalAfterAPauseOnlyLeadsBackOnceThePointerTurnsAround() {
+        let fixture = makeFixture(verticalRouting: true, margin: 4)
+        var warps = 0
+        fixture.handler.warpCursor = { _ in
+            warps += 1
+            return .success
+        }
+        fixture.handler.postMouseMovedEvent = { _ in }
+        defer { fixture.handler.resetTransientState() }
+        let edge = fixture.top.frame.minY
+        func go(to step: CGFloat) {
+            fixture.handler.handleMouseWarpMoved(at: CGPoint(x: fixture.top.frame.midX, y: edge + step))
+        }
+
+        go(to: -5)
+        fixture.handler.state.lastSampleAt = Date(timeIntervalSinceNow: -2)
+        for step in [1, 2, 3] as [CGFloat] { go(to: step) }
+        XCTAssertEqual(warps, 0)
+        XCTAssertEqual(fixture.handler.state.lastMonitorId, fixture.top.id)
+
+        go(to: 1)
+        XCTAssertEqual(warps, 1)
     }
 
     func testContainmentGatesDoNotWall() {

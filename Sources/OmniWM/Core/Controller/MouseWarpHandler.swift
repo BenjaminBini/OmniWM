@@ -16,6 +16,7 @@ final class MouseWarpHandler: NSObject {
         var isWarping = false
         var lastMonitorId: Monitor.ID?
         var lastSampleAt: Date?
+        var arrival: PointerArrival?
     }
 
     static let cooldownSeconds: TimeInterval = 0.05
@@ -66,6 +67,7 @@ final class MouseWarpHandler: NSObject {
         state.isWarping = false
         state.lastMonitorId = nil
         state.lastSampleAt = nil
+        state.arrival = nil
     }
 
     func resetTransientState() {
@@ -74,6 +76,7 @@ final class MouseWarpHandler: NSObject {
         state.isWarping = false
         state.lastMonitorId = nil
         state.lastSampleAt = nil
+        state.arrival = nil
     }
 
     func publishExternalDisplays(_ bounds: [ExternalDisplayBounds], claimed: Bool) {
@@ -103,12 +106,13 @@ final class MouseWarpHandler: NSObject {
             state.lastMonitorId = currentMonitor.id
             state.lastSampleAt = Date()
             if previousMonitorId != currentMonitor.id,
-               let previousMonitor = previousMonitorId.flatMap(controller.workspaceManager.monitor(byId:)),
-               alignNativeCrossing(from: previousMonitor, to: currentMonitor, location: location, margin: margin)
+               let previousMonitor = previousMonitorId.flatMap(controller.workspaceManager.monitor(byId:))
             {
-                return
+                state.arrival = PointerArrival(on: currentMonitor.id, from: previousMonitor.frame, at: location)
+                alignNativeCrossing(from: previousMonitor, to: currentMonitor, location: location, margin: margin)
+            } else {
+                attemptWarp(from: currentMonitor, location: location, margin: margin)
             }
-            _ = attemptWarp(from: currentMonitor, location: location, margin: margin)
             return
         }
 
@@ -120,7 +124,7 @@ final class MouseWarpHandler: NSObject {
         guard let lastMonitorId = state.lastMonitorId,
               let lastMonitor = controller.workspaceManager.monitor(byId: lastMonitorId)
         else { return }
-        _ = attemptWarp(from: lastMonitor, location: location, margin: margin)
+        attemptWarp(from: lastMonitor, location: location, margin: margin)
     }
 
     func notePointerEdgeCrossing(to target: Monitor.ID) {
@@ -130,22 +134,12 @@ final class MouseWarpHandler: NSObject {
         _ = controller.workspaceManager.setInteractionMonitor(target)
     }
 
-    private func attemptWarp(from sourceMonitor: Monitor, location: CGPoint, margin: CGFloat) -> Bool {
-        guard let controller else { return false }
-        guard let crossing = MouseWarpGeometry.crossing(
-            location: location,
-            frame: sourceMonitor.frame,
-            margin: margin
-        ) else {
-            return false
-        }
-        guard let target = controller.workspaceManager.adjacentMonitor(
-            from: sourceMonitor.id,
-            direction: crossing.direction
-        ) else {
-            return false
-        }
-        return warp(from: sourceMonitor, to: target, crossing: crossing, margin: margin)
+    private func attemptWarp(from sourceMonitor: Monitor, location: CGPoint, margin: CGFloat) {
+        let crossing = MouseWarpGeometry.crossing(location: location, frame: sourceMonitor.frame, margin: margin)
+        guard !state.arrival.keeps(crossing, on: sourceMonitor.id, at: location), let controller, let crossing,
+              let landing = controller.pointerEdgeTopology.landing(for: crossing, from: sourceMonitor)
+        else { return }
+        warp(from: sourceMonitor, to: landing.target, at: landing.point, direction: crossing.direction)
     }
 
     private func alignNativeCrossing(
@@ -153,61 +147,60 @@ final class MouseWarpHandler: NSObject {
         to current: Monitor,
         location: CGPoint,
         margin: CGFloat
-    ) -> Bool {
-        guard let controller, controller.settings.pointer.crossingAlignmentUntracked != .proportional else {
-            return false
-        }
-        let manager = controller.workspaceManager
-        let grid = manager.monitorRoutingGrid()
-        guard let direction = PointerEdgeRecognizer.routedDirection(
-            into: current.id,
-            from: source.id,
-            preferring: PointerEdgeRecognizer.exitDirection(of: location, from: source.frame),
-            via: { manager.adjacentMonitor(from: source.id, direction: $0, grid: grid)?.id }
-        ) else { return false }
-        let crossing = MouseWarpGeometry.crossing(toward: direction, location: location, frame: source.frame)
-        return warp(from: source, to: current, crossing: crossing, margin: margin)
+    ) {
+        guard let controller, controller.settings.pointer.crossingAlignmentUntracked != .proportional else { return }
+        let topology = controller.pointerEdgeTopology
+        let exit = PointerEdgeRecognizer.exitDirection(of: location, from: source.frame)
+        guard !topology.isSplit(source.id, toward: exit),
+              let direction = PointerEdgeRecognizer.routedDirection(
+                  into: current.id,
+                  from: source.id,
+                  preferring: exit,
+                  via: { topology.edges[.init(monitorId: source.id, direction: $0)]?.target?.id }
+              )
+        else { return }
+        let destination = MouseWarpGeometry.destinationPoint(
+            from: source, to: current,
+            crossing: MouseWarpGeometry.crossing(toward: direction, location: location, frame: source.frame),
+            alignment: topology.alignment, margin: margin
+        )
+        warp(from: source, to: current, at: destination, direction: direction)
     }
 
     private func warp(
         from sourceMonitor: Monitor,
         to target: Monitor,
-        crossing: MouseWarpGeometry.Crossing,
-        margin: CGFloat
-    ) -> Bool {
-        guard let controller else { return false }
-        let destination = MouseWarpGeometry.destinationPoint(
-            from: sourceMonitor, to: target, crossing: crossing,
-            alignment: controller.settings.pointer.crossingAlignmentUntracked, margin: margin
-        )
+        at destination: CGPoint,
+        direction: Direction
+    ) {
+        guard let controller else { return }
         let warpPoint = ScreenCoordinateSpace.toWindowServer(point: destination)
 
         guard let targetBounds = activeDisplayBounds(target.displayId),
               targetBounds.contains(warpPoint)
         else {
             MouseTrace.record(
-                "edge-warp suppressed (invalid-target-bounds) from=\(sourceMonitor.id) to=\(target.id) dir=\(crossing.direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
+                "edge-warp suppressed (invalid-target-bounds) from=\(sourceMonitor.id) to=\(target.id) dir=\(direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
             )
-            return false
+            return
         }
 
         let error = warpCursor(warpPoint)
         guard error == .success else {
             MouseTrace.record(
-                "edge-warp failed (cursor-warp raw=\(error.rawValue)) from=\(sourceMonitor.id) to=\(target.id) dir=\(crossing.direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
+                "edge-warp failed (cursor-warp raw=\(error.rawValue)) from=\(sourceMonitor.id) to=\(target.id) dir=\(direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
             )
-            return false
+            return
         }
 
         state.isWarping = true
         state.lastMonitorId = target.id
         _ = controller.workspaceManager.setInteractionMonitor(target.id)
         MouseTrace.record(
-            "edge-warp from=\(sourceMonitor.id) to=\(target.id) dir=\(crossing.direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
+            "edge-warp from=\(sourceMonitor.id) to=\(target.id) dir=\(direction) dest=\(TraceFormat.point(destination)) warp=\(TraceFormat.point(warpPoint))"
         )
         postMouseMovedEvent(warpPoint)
         scheduleWarpCooldownReset()
-        return true
     }
 
     private func attemptContainment(
@@ -231,7 +224,7 @@ final class MouseWarpHandler: NSObject {
         guard let lastSampleAt = state.lastSampleAt,
               now.timeIntervalSince(lastSampleAt) <= 1
         else {
-            adoptContainmentDestination(destination, sampledAt: now)
+            adoptContainmentDestination(destination, from: source, at: location, sampledAt: now)
             return true
         }
 
@@ -245,9 +238,9 @@ final class MouseWarpHandler: NSObject {
             margin: margin
         ) {
         case .allow:
-            adoptContainmentDestination(destination, sampledAt: now)
+            adoptContainmentDestination(destination, from: source, at: location, sampledAt: now)
             if aligningCrossings {
-                _ = alignNativeCrossing(from: source, to: destination, location: location, margin: margin)
+                alignNativeCrossing(from: source, to: destination, location: location, margin: margin)
             }
         case let .wall(clamped):
             applyContainmentWall(clamped, source: source, destination: destination, sampledAt: now)
@@ -289,9 +282,12 @@ final class MouseWarpHandler: NSObject {
         scheduleWarpCooldownReset()
     }
 
-    private func adoptContainmentDestination(_ destination: Monitor, sampledAt: Date) {
+    private func adoptContainmentDestination(
+        _ destination: Monitor, from source: Monitor, at location: CGPoint, sampledAt: Date
+    ) {
         state.lastMonitorId = destination.id
         state.lastSampleAt = sampledAt
+        state.arrival = PointerArrival(on: destination.id, from: source.frame, at: location)
     }
 
     func noteProgrammaticCursorMove(to location: CGPoint) {

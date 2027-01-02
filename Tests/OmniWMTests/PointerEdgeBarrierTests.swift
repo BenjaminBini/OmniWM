@@ -231,6 +231,151 @@ final class PointerEdgeBarrierTests: XCTestCase {
         XCTAssertEqual(crossing.destination.x, above.minX + (landing.x - square.minX) * scale)
     }
 
+    func testAnEdgeTwoDisplaysShareLeadsToTheOneAboveThePointer() {
+        for arranged in [false, true] {
+            let desk = LaptopBelowTwoDisplays(arranged: arranged)
+            let topology = desk.pointerTopology()
+            for (share, target) in [(CGFloat(0.25), desk.left), (0.75, desk.right)] {
+                let frame = desk.laptop.frame
+                let way = share * frame.width
+                var recognizer = PointerEdgeRecognizer()
+                guard case let .cross(crossing) = move(
+                    &recognizer, frame.minX + way, frame.maxY - 1, dx: 0, dy: 5, topology
+                ) else {
+                    return XCTFail("the laptop's upper edge should lead to \(target.name)")
+                }
+                XCTAssertEqual(crossing.target.id, target.id)
+                XCTAssertEqual(
+                    (crossing.destination.x - target.frame.minX).rounded(),
+                    desk.laptop.deskFrame.minX + way - target.deskFrame.minX
+                )
+                XCTAssertTrue(target.frame.contains(crossing.destination))
+            }
+        }
+    }
+
+    func testEveryWayOfPushingUsesTheDisplayAboveThePointer() {
+        let desk = LaptopBelowTwoDisplays()
+        let frame = desk.laptop.frame
+        let point = CGPoint(x: frame.minX + 0.75 * frame.width, y: frame.maxY - 0.5)
+        var topology = desk.pointerTopology()
+        let key = PointerEdgeTopology.EdgeKey(monitorId: desk.laptop.id, direction: .up)
+        let push = PointerEdgeTopology.pushDistance
+        let hold = LiveDragHold(monitorId: desk.laptop.id, heldDirections: [.up])
+        for warps in [true, false] {
+            topology.warpsPointer = warps
+            var drag = LiveDragHold.Push()
+            guard case .hold = hold.decide(
+                location: point, motionX: 0, motionY: 1, now: clock, push: &drag, topology: topology
+            ) else { return XCTFail("a dragged window should wait at the edge below \(desk.right.name)") }
+            let decision = hold.decide(
+                location: point, motionX: 0, motionY: push, now: clock + LiveDragHold.settleNs, push: &drag,
+                topology: topology
+            )
+            switch decision {
+            case let .cross(_, target): XCTAssertTrue(warps && target == desk.right.id)
+            case .letThrough: XCTAssertFalse(warps)
+            default: XCTFail("a dragged window should cross to \(desk.right.name)")
+            }
+        }
+
+        topology.warpsPointer = true
+        let fin = CGRect(x: frame.minX, y: frame.maxY - 1, width: frame.width, height: 1)
+        topology.edges[key] = topology.edges[key].map { .init(target: $0.target, finSpan: fin) }
+        var recognizer = PointerEdgeRecognizer()
+        XCTAssertEqual(move(&recognizer, point.x, point.y, dx: 0, dy: 1, topology), .pass)
+        guard case let .cross(pushed) = move(&recognizer, point.x, point.y, dx: 0, dy: push, topology) else {
+            return XCTFail("pushing past the edge should cross")
+        }
+        XCTAssertTrue(pushed.pushed)
+        XCTAssertEqual(pushed.target.id, desk.right.id)
+    }
+
+    func testASharedEdgeLeadsBackToWhereThePointerCameFrom() {
+        for arranged in [false, true] {
+            for alignment in MouseWarpAlignment.allCases {
+                let desk = LaptopBelowTwoDisplays(arranged: arranged)
+                let topology = desk.pointerTopology(alignment: alignment)
+                for share in [CGFloat(0.25), 0.75] {
+                    let frame = desk.laptop.frame
+                    let start = CGPoint(x: frame.minX + share * frame.width, y: frame.maxY - 1)
+                    var recognizer = PointerEdgeRecognizer()
+                    guard case let .cross(up) = move(&recognizer, start.x, start.y, dx: 0, dy: 5, topology) else {
+                        return XCTFail("the laptop's upper edge should lead somewhere")
+                    }
+                    recognizer.reset()
+                    guard case let .cross(back) = move(
+                        &recognizer, up.destination.x, up.target.frame.minY + 1, dx: 0, dy: -5, topology
+                    ) else { return XCTFail("\(up.target.name) should lead back down") }
+                    XCTAssertEqual(back.target.id, desk.laptop.id)
+                    XCTAssertEqual(back.destination.x.rounded(), start.x)
+                }
+            }
+        }
+    }
+
+    func testAnArrivalOnlyLeadsBackOnceThePointerTurnsAround() {
+        let desk = LaptopBelowTwoDisplays()
+        let frame = desk.laptop.frame
+        for alignment in MouseWarpAlignment.allCases {
+            var topology = desk.pointerTopology(alignment: alignment)
+            topology.margin = 4
+            for (share, target) in [(CGFloat(0.25), desk.left), (0.75, desk.right)] {
+                let x = frame.minX + share * frame.width
+                let edge = target.frame.minY
+                let paths: [[(along: CGFloat, in: CGFloat)]] = [
+                    [(0, 1), (0, 2), (0, 3)], [(0, 2), (0, 2), (0, 2)], [(0, 2), (5, 2), (11, 2)], [(1, 1), (3, 9)]
+                ]
+                for path in paths {
+                    var recognizer = PointerEdgeRecognizer()
+                    var last = (along: CGFloat.zero, in: -topology.margin - 1)
+                    XCTAssertEqual(move(&recognizer, x, edge + last.in, dx: 0, dy: 1, topology), .pass)
+                    func go(to next: (along: CGFloat, in: CGFloat)) -> PointerEdgeRecognizer.Decision {
+                        defer { last = next }
+                        return move(
+                            &recognizer, x + next.along, edge + next.in,
+                            dx: next.along - last.along, dy: next.in - last.in, topology
+                        )
+                    }
+                    for next in path { XCTAssertEqual(go(to: next), .pass) }
+                    guard case let .cross(back) = go(to: (last.along, 1)) else {
+                        return XCTFail("\(target.name) should lead back down after \(path)")
+                    }
+                    XCTAssertEqual(back.source, target.id)
+                    XCTAssertEqual(back.target.id, desk.laptop.id)
+                }
+            }
+        }
+    }
+
+    func testACrossingACustomMapAllowsOnlyLeadsBackOnceThePointerTurnsAround() {
+        var topology = stackedButRoutedSideBySide()
+        topology.margin = 4
+        topology.containment = MouseContainment(
+            layout: [
+                MonitorRoutingSettings(monitorName: "M6", monitorDisplayId: 6, gridColumn: 0, gridRow: 0),
+                MonitorRoutingSettings(monitorName: "M5", monitorDisplayId: 5, gridColumn: 0, gridRow: 1)
+            ],
+            monitors: [bottom, top]
+        )
+        topology.edges[.init(monitorId: top.id, direction: .down)] = .init(target: bottom, finSpan: nil)
+        let x = bottom.frame.midX
+        let edge = top.frame.minY
+        for pause in [0, 2 * PointerEdgeTopology.containmentFreshnessNs] {
+            var recognizer = PointerEdgeRecognizer()
+            XCTAssertEqual(move(&recognizer, x, edge - 5, dx: 0, dy: 1, topology), .pass)
+            XCTAssertEqual(move(&recognizer, x, edge + 1, dx: 0, dy: 6, after: pause + 1, topology), .pass)
+            for step in [2, 3, 3] as [CGFloat] {
+                XCTAssertEqual(move(&recognizer, x, edge + step, dx: 0, dy: 1, topology), .pass)
+            }
+            guard case let .cross(back) = move(&recognizer, x, edge + 1, dx: 0, dy: -2, topology) else {
+                return XCTFail("Turning around should lead back down")
+            }
+            XCTAssertEqual(back.source, top.id)
+            XCTAssertEqual(back.target.id, bottom.id)
+        }
+    }
+
     func testVerticalHoldAtCornerEntersTargetThroughItsBottomEdge() {
         var topology = PointerEdgeTopology()
         topology.isEnabled = true

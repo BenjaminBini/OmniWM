@@ -102,7 +102,7 @@ WORKSPACE_ACTION_COSTS = {
     "workspace/focus-noop": ((3, 5, 2, 4, 5, 12), (11, 18, 0, 0, 7, 13)),
     "workspace/rename-unchanged": ((3, 5, 2, 4, 7, 18), (9, 16, 0, 0, 9, 16)),
     "workspace/rename-changed": ((3, 5, 2, 4, 7, 18), (28, 40, 1, 3, 37, 47)),
-    "workspace/move-refused": ((3, 5, 2, 5, 5, 13), (126, 176, 22, 27, 83, 129)),
+    "workspace/move-refused": ((3, 5, 2, 5, 5, 13), (123, 166, 20, 25, 77, 123)),
     "workspace/scroll-accepted": ((3, 5, 2, 4, 5, 13), (105, 115, 6, 8, 76, 67)),
     "workspace/scroll-clamped": ((3, 5, 2, 4, 5, 13), (105, 115, 6, 8, 76, 67)),
     "workspace/scroll-refused": ((3, 5, 2, 5, 5, 13), (146, 190, 19, 23, 75, 120)),
@@ -183,9 +183,9 @@ ROUTES.update((WIDGET_PALETTE_CONTROL, "widget/flex-click", *WIDGET_SHELL_ROUTES
 ROUTES.update(route for route, _ in WIDGET_EXACT_COSTS)
 LAYOUT_CHANGES = ("layout/renumber", "layout/viewport", "layout/layout-only")
 LAYOUT_DORMANT_COSTS = {
-    "layout/dormant-full": (69, 95, 5, 7, 12, 1, 0, 2, 3, 1, 0, 0, 0, 0, 0, 32, 51, 0),
+    "layout/dormant-full": (62, 86, 5, 7, 12, 1, 0, 2, 3, 1, 0, 0, 0, 0, 0, 29, 46, 0),
     "layout/interactive-dormant": (3, 4, 0, 2, 4, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0),
-    "layout/interactive-tabbed-dormant": (103, 143, 9, 11, 12, 1, 0, 10, 11, 1, 0, 0, 0, 0, 0, 67, 91, 0),
+    "layout/interactive-tabbed-dormant": (96, 134, 9, 11, 12, 1, 0, 10, 11, 1, 0, 0, 0, 0, 0, 64, 86, 0),
     "layout/dormant-tick": (3, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
 }
 ROUTES.update((

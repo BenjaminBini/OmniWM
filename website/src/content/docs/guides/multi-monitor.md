@@ -24,7 +24,8 @@ With the Niri layout, windows scroll past the edge of a display. If another disp
 
 You keep working with your real desk:
 
-- Shortcuts, the display order and windows you move follow the way your displays stand.
+- Shortcuts, the display order and windows you move follow the way your displays stand. **Unreleased** (available when building from `main`): a direction leads to the display that shares that side with yours. With a laptop centered below two displays, **down** reaches it from both.
+- If two displays share one side, the pointer goes to the one right next to it. A shortcut takes the nearer display, or the one that shares more of the side if both are as near.
 - **The pointer crosses like on your desk** stays on, so the pointer crosses between displays the same way.
 - **System Settings > Displays** shows your desk too. While that page is in front, your displays are back where you put them. Drag them as you like. OmniWM arranges them again when you leave.
 - macOS puts your displays back when OmniWM quits.
@@ -64,7 +65,7 @@ Layout behavior follows each display rather than one global setting: monitors us
 Three settings shape how focus and windows travel between displays:
 
 - **At the edge, focus moves to the next display** (`focus.crossesMonitorAtEdge`) lets directional focus continue to the next display when it reaches a layout edge. It is off by default.
-- **At the edge, windows move to the next display** sends a window beyond a workspace edge to the next display and always follows it. The dedicated `Move Window to Left / Right / Up / Down Monitor` actions work independently of this setting: they send the focused window directly to the current workspace on the next display and do not wrap when no monitor exists in that direction.
+- **At the edge, windows move to the next display** sends a window beyond a workspace edge to the next display and always follows it. **Unreleased** (available when building from `main`): **Swap Places** does the same with a whole Niri column or row, if the workspace on the next display uses Columns too. The dedicated `Move Window to Left / Right / Up / Down Monitor` actions work independently of this setting: they send the focused window directly to the current workspace on the next display and do not wrap when no monitor exists in that direction.
 - **Follow a window you send to another workspace** controls whether focus follows ordinary window or column transfers to another workspace, including the dedicated monitor-move actions. When it is off, those transfers leave you in the source workspace; edge-crossing moves always follow.
 
 ## Monitor roles

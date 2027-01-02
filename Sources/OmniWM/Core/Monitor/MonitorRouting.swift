@@ -183,6 +183,104 @@ enum MonitorRouting {
     }
 }
 
+extension MonitorRouting {
+    struct Neighbor {
+        let index: Int
+        private let gap: CGFloat
+        let shared: ClosedRange<CGFloat>
+
+        fileprivate init?(at index: Int, in monitors: [Monitor], beside from: CGRect, direction: Direction) {
+            let to = monitors[index].deskFrame
+            let start: CGFloat
+            let end: CGFloat
+            switch direction {
+            case .left,
+                 .right:
+                start = max(from.minY, to.minY)
+                end = min(from.maxY, to.maxY)
+            case .up,
+                 .down:
+                start = max(from.minX, to.minX)
+                end = min(from.maxX, to.maxX)
+            }
+            gap = switch direction {
+            case .left: from.minX - to.maxX
+            case .right: to.minX - from.maxX
+            case .up: to.minY - from.maxY
+            case .down: from.minY - to.maxY
+            }
+            guard start < end, gap >= 0 else { return nil }
+            self.index = index
+            shared = start ... end
+        }
+
+        private var sharedLength: CGFloat {
+            shared.upperBound - shared.lowerBound
+        }
+
+        fileprivate func comes(before other: Neighbor, in monitors: [Monitor]) -> Bool {
+            if gap != other.gap { return gap < other.gap }
+            if sharedLength != other.sharedLength { return sharedLength > other.sharedLength }
+            return MonitorRestoreOrder(monitor: monitors[index]) < MonitorRestoreOrder(monitor: monitors[other.index])
+        }
+    }
+
+    static func nearestNeighbor(of source: Monitor, direction: Direction, among monitors: [Monitor]) -> Monitor? {
+        var nearest: Neighbor?
+        for index in monitors.indices where monitors[index].id != source.id {
+            guard let neighbor = Neighbor(at: index, in: monitors, beside: source.deskFrame, direction: direction)
+            else { continue }
+            if let current = nearest, !neighbor.comes(before: current, in: monitors) { continue }
+            nearest = neighbor
+        }
+        return nearest.map { monitors[$0.index] }
+    }
+
+    static func neighbors(of source: Monitor, direction: Direction, among monitors: [Monitor]) -> [Neighbor] {
+        monitors.indices.compactMap { index in
+            monitors[index].id == source.id
+                ? nil : Neighbor(at: index, in: monitors, beside: source.deskFrame, direction: direction)
+        }
+        .sorted { $0.comes(before: $1, in: monitors) }
+    }
+
+    struct FacingPart {
+        let monitor: Monitor
+        let span: ClosedRange<CGFloat>
+    }
+
+    static func sharedParts(of source: Monitor, direction: Direction, among monitors: [Monitor]) -> [FacingPart] {
+        let parts = facingParts(of: source, direction: direction, among: monitors)
+        guard let nearest = parts.first?.monitor else { return [] }
+        let isShared = parts.contains { $0.monitor.id != nearest.id }
+            || facingParts(of: nearest, direction: direction.opposite, among: monitors)
+            .contains { $0.monitor.id != source.id }
+        return isShared ? parts : []
+    }
+
+    private static func facingParts(
+        of source: Monitor, direction: Direction, among monitors: [Monitor]
+    ) -> [FacingPart] {
+        var parts: [FacingPart] = []
+        for neighbor in neighbors(of: source, direction: direction, among: monitors) {
+            var open = [neighbor.shared]
+            for covered in parts.map(\.span) { open = open.flatMap { $0.without(covered) } }
+            parts += open.map { FacingPart(monitor: monitors[neighbor.index], span: $0) }
+        }
+        return parts
+    }
+}
+
+extension ClosedRange<CGFloat> {
+    fileprivate func without(_ covered: ClosedRange<CGFloat>) -> [ClosedRange<CGFloat>] {
+        guard covered.lowerBound < upperBound, covered.upperBound > lowerBound else { return [self] }
+        var rest: [ClosedRange<CGFloat>] = []
+        if lowerBound < covered.lowerBound { rest.append(lowerBound ... covered.lowerBound) }
+        if covered.upperBound < upperBound { rest.append(covered.upperBound ... upperBound) }
+        return rest
+    }
+}
+
 private struct GridCell: Hashable {
     let column: Int
     let row: Int
