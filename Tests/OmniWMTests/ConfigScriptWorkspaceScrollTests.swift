@@ -96,6 +96,36 @@ final class ConfigScriptWorkspaceScrollTests: XCTestCase {
         }
     }
 
+    func testTheDesktopRecipeWalksTheColumnsAndThenSlidesThemAside() async throws {
+        let frame = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let monitor = Monitor(
+            id: .init(displayId: 95_310), displayId: 95_310, frame: frame, visibleFrame: frame, hasNotch: false,
+            name: "Desktop", isMain: true
+        )
+        let fixture = try ConfigScriptWindowFixture(monitors: [monitor])
+        let base = fixture.base, strip = fixture.base.workspace("1")
+        base.controller.motionPolicy.animationsEnabled = false
+        base.controller.settings.niri.allowOverscroll = true
+        base.controller.updateNiriConfig()
+        base.add([1, 2, 3], to: strip)
+        try await fixture.load(ConfigScriptWindowFixture.recipe("Show the desktop past the first and last column"))
+
+        for (chord, end, way) in [("Control+Option+Command+Comma", 1, -1.0), ("Control+Option+Command+Period", 3, 1)] {
+            try await fixture.focus(2, on: "1")
+            try await fixture.press(chord)
+            XCTAssertEqual(base.manager.focusSessionSnapshot.pendingManagedFocus.token, base.token(end))
+
+            try await fixture.focus(end, on: "1")
+            let before = base.manager.niriViewportState(for: strip)
+            try await fixture.press(chord)
+            let after = base.manager.niriViewportState(for: strip)
+            XCTAssertGreaterThan((after.viewOffset - before.viewOffset) * way, frame.width / 2)
+            XCTAssertEqual(after.selectedNodeId, before.selectedNodeId)
+            XCTAssertEqual(after.activeColumnIndex, before.activeColumnIndex)
+            XCTAssertEqual(base.manager.nativeManagedFocusToken, base.token(end))
+        }
+    }
+
     private func installScript(in fixture: NiriWorkspaceScrollFixture) -> ConfigScriptController {
         let controller = fixture.controller
         let directory = controller.settings.settingsFileURL.deletingLastPathComponent()

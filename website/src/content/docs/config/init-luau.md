@@ -1079,6 +1079,30 @@ send("Control+Option+Command+Left Bracket", "left")
 send("Control+Option+Command+Right Bracket", "right")
 ```
 
+**Show the desktop past the first and last column.** Control + Option + Command + Comma and Period walk through the columns to the left and right. At the end, one more press slides everything aside and keeps the focus. A step back brings the columns in again. This needs **Settings → Windows → Scroll past the ends** and a horizontal strip. A workspace with a single window doesn't slide.
+
+```lua
+local wm = omniwm
+local function pastTheEnd(chord: string, direction: "left" | "right")
+    wm.keymap.set(chord, function(ctx: ConfigContext)
+        local p = ctx.placement
+        if not p or not p.column or p.vertical then return end
+        if p.column ~= (if direction == "left" then 1 else p.columns) then
+            wm.dispatch(wm.cmd.focus(direction))
+            return
+        end
+        for _, monitor in ctx.monitors or {} do
+            if monitor.id == p.display and monitor.workingFrame then
+                local width = monitor.workingFrame.width
+                wm.dispatch("workspace", "scroll", p.workspace, if direction == "left" then -width else width)
+            end
+        end
+    end, { reads = { "placement", "monitors", "frames" } })
+end
+pastTheEnd("Control+Option+Command+Comma", "left")
+pastTheEnd("Control+Option+Command+Period", "right")
+```
+
 **Move a window along the strip, out of its group and onto the next display.** Control + Option + Shift + Right Bracket moves the focused window one column forward, and Left Bracket one column back. A window that shares its column with another visible window leaves it first. At the strip's edge the shortcut looks for a display in the strip's direction. If no display is there, a horizontal strip looks down going forward and up going back. A vertical strip looks right going forward and left going back. On a Niri destination workspace, the window becomes the first column going forward and the last going back.
 
 ```lua
