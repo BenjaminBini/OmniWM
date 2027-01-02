@@ -283,7 +283,9 @@ The three automatic centering shortcuts change the saved global Niri setting. Se
 
 **Toggle Workspace Layout** switches the workspace between Columns and Splits and saves the choice.
 
-In Niri, **Swap Places** exchanges whole columns to the left and right, or whole rows up and down when the display shows rows. In Dwindle, all four directions exchange tiles, including their tabs. These commands stay on the current display.
+In Niri, **Swap Places** exchanges whole columns to the left and right, or whole rows up and down when the display shows rows. In Dwindle, all four directions exchange tiles, including their tabs, and stay on the current display.
+
+**Unreleased** (available when building from `main`). With **At the edge, windows move to the next display** on, **Swap Places** goes further: if there’s no column or row to swap with in that direction, it moves the whole group to the next display, with its order and tabs, when both workspaces use Columns. You follow it. Use **Move** for just one window.
 
 **Toggle Full Width or Height** gives a Niri column the full width or a row the full height. Press again to restore its previous size. **Fill Free Space** expands a column into the available space. It uses the full height for a row and the full width for an always-centered column.
 

@@ -84,7 +84,7 @@ struct OverviewPlacementHistory {
 
 extension OverviewStructuralActions {
     struct ChangeStart {
-        let niri: NiriLayoutChangeStart?
+        var niri: NiriLayoutChangeStart?
         let frame: CGRect?
     }
 

@@ -47,15 +47,13 @@ extension WorkspaceNavigationHandler {
 
     func moveColumn(
         containing handle: WindowHandle,
-        toWorkspaceId targetWorkspaceId: WorkspaceDescriptor.ID
+        toWorkspaceId targetWorkspaceId: WorkspaceDescriptor.ID,
+        placement: NiriColumnPlacement = .append
     ) -> StructuralMutationOutcome {
         guard let controller,
               let engine = controller.niriEngine,
-              !controller.workspaceManager.isWindowSuppressedByMacOS(handle.id),
               let sourceWorkspaceId = controller.workspaceManager.workspace(for: handle.id),
-              sourceWorkspaceId != targetWorkspaceId,
-              controller.workspaceManager.activeLayoutKind(for: sourceWorkspaceId) == .niri,
-              controller.workspaceManager.activeLayoutKind(for: targetWorkspaceId) == .niri,
+              canTransferColumn(containing: handle, from: sourceWorkspaceId, to: targetWorkspaceId),
               let targetMonitor = controller.workspaceManager.monitorForWorkspace(targetWorkspaceId),
               let windowNode = engine.findNode(for: handle, in: sourceWorkspaceId),
               let column = engine.findColumn(containing: windowNode, in: sourceWorkspaceId)
@@ -79,6 +77,7 @@ extension WorkspaceNavigationHandler {
                 gaps: gaps,
                 orientation: orientation
             ),
+            placement: placement,
             movedTokens: movedTokens
         )
         guard let result = applyColumnTransfer(transfer, engine: engine, controller: controller)
@@ -131,6 +130,21 @@ extension WorkspaceNavigationHandler {
         return moveColumn(containing: handle, toWorkspaceId: targetWorkspace.id)
     }
 
+    func canTransferColumn(
+        containing handle: WindowHandle,
+        from sourceWorkspaceId: WorkspaceDescriptor.ID,
+        to targetWorkspaceId: WorkspaceDescriptor.ID
+    ) -> Bool {
+        guard let controller, let engine = controller.niriEngine, sourceWorkspaceId != targetWorkspaceId,
+              !controller.workspaceManager.isWindowSuppressedByMacOS(handle.id)
+        else { return false }
+        return [sourceWorkspaceId, targetWorkspaceId].allSatisfy { workspaceId in
+            controller.workspaceManager.activeLayoutKind(for: workspaceId) == .niri
+                && !engine.isLiveColumnMoveActive(in: workspaceId)
+                && !engine.isLiveStackDropPending(in: workspaceId)
+        }
+    }
+
     private func completeColumnTransfer(
         _ handle: WindowHandle,
         from sourceWorkspaceId: WorkspaceDescriptor.ID,
@@ -161,6 +175,7 @@ extension WorkspaceNavigationHandler {
         let selectedWindow: NiriWindow
         let sourceWorkspaceId: WorkspaceDescriptor.ID
         let target: NiriInteractionContext
+        let placement: NiriColumnPlacement
         let movedTokens: [WindowToken]
     }
 
@@ -180,6 +195,7 @@ extension WorkspaceNavigationHandler {
                         workspaceId: transfer.target.workspaceId,
                         orientation: transfer.target.orientation
                     ),
+                    placement: transfer.placement,
                     sourceState: &sourceState,
                     targetState: &targetState
                 ) else { return nil }

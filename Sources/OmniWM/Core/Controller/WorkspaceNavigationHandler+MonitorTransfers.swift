@@ -36,6 +36,44 @@ extension WorkspaceNavigationHandler {
         return .executed
     }
 
+    struct ColumnDestination {
+        let workspaceId: WorkspaceDescriptor.ID
+        let placement: NiriColumnPlacement
+    }
+
+    func columnDestination(beyondEdgeOf handle: WindowHandle, direction: Direction) -> ColumnDestination? {
+        guard let controller,
+              let source = controller.workspaceManager.workspace(for: handle.id),
+              let monitor = controller.workspaceManager.monitorId(for: source),
+              let adjacent = controller.workspaceManager.adjacentMonitor(from: monitor, direction: direction),
+              let target = controller.workspaceManager.activeWorkspaceOrFirst(on: adjacent.id),
+              canTransferColumn(containing: handle, from: source, to: target.id)
+        else { return nil }
+        let orientation = controller.settings.monitors.effectiveOrientation(for: adjacent)
+        return ColumnDestination(
+            workspaceId: target.id,
+            placement: direction.primaryStep(for: orientation) == 1 ? .position(0) : .append
+        )
+    }
+
+    func moveColumnAcrossMonitorAtEdge(
+        _ handle: WindowHandle, _ direction: Direction, widening changeStart: inout NiriLayoutChangeStart?
+    ) {
+        guard let controller, let source = controller.workspaceManager.workspace(for: handle.id),
+              let destination = columnDestination(beyondEdgeOf: handle, direction: direction)
+        else { return }
+        changeStart = controller.niriLayoutHandler.covering(destination.workspaceId, in: changeStart)
+        saveNiriViewportState(for: source)
+        guard case let .changed(mutation) = moveColumn(containing: handle, to: destination) else { return }
+        finishWorkspaceMove(mutation, focusPolicy: .alwaysFollow)
+    }
+
+    func moveColumn(containing handle: WindowHandle, to destination: ColumnDestination) -> StructuralMutationOutcome {
+        moveColumn(
+            containing: handle, toWorkspaceId: destination.workspaceId, placement: destination.placement
+        )
+    }
+
     func moveWindowToMonitor(
         handle: WindowHandle,
         direction: Direction

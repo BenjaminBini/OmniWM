@@ -53,6 +53,7 @@ extension SettingsControlKey {
         .moveAcross: Info(
             title: "At the edge, windows move to the next display", short: "Windows cross displays",
             icon: "macwindow.and.cursorarrow", undo: "Displays", anchors: ["Move Window Across Monitor at Edge"],
+            caption: "Move takes one window. If both workspaces use Columns, Swap Places takes the whole column or row. You follow either way.",
             section: .monitors, tint: .purple
         ),
         .followWindow: Info(

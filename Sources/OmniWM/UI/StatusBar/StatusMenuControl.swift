@@ -107,7 +107,7 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
         case .focusFollowsWindowToMonitor:
             "When you send a window to another workspace, you go with it. When this is off, you stay where you are."
         case .moveCrossesMonitorAtEdge:
-            "At the edge of a workspace, moving a window left, right, up or down sends it on to the next display, and you follow it."
+            "At the edge, moving a window left, right, up or down sends it to the next display. If both workspaces use Columns, Swap Places takes the whole column or row. You follow either way."
         case .mouseWarpEnabled:
             "The pointer crosses from display to display the way they stand on your desk or in your Custom Map. It stays on while OmniWM arranges your displays."
         case .hiddenBarEnabled:

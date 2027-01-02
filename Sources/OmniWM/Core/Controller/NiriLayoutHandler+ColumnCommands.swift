@@ -108,9 +108,12 @@ extension NiriLayoutHandler {
         }
     }
 
-    func moveColumn(direction: Direction) {
-        guard let handle = selectedWindowHandleInActiveWorkspace() else { return }
-        commitNormalStructuralMutation(moveColumn(containing: handle, direction: direction))
+    @discardableResult
+    func moveColumn(direction: Direction) -> StructuralMutationOutcome {
+        guard let handle = selectedWindowHandleInActiveWorkspace() else { return .unchanged }
+        let outcome = moveColumn(containing: handle, direction: direction)
+        commitNormalStructuralMutation(outcome)
+        return outcome
     }
 
     func moveColumn(
@@ -159,19 +162,24 @@ extension NiriLayoutHandler {
         target: NiriColumnMoveTarget,
         preservingViewport: Bool = false
     ) -> StructuralMutationOutcome {
-        performStructuralMutation(handle: handle, preservesViewport: preservingViewport) { ctx, state in
+        var isAtEdge = false
+        let outcome = performStructuralMutation(handle: handle, preservesViewport: preservingViewport) { ctx, state in
             guard let column = ctx.engine.findColumn(containing: ctx.windowNode, in: ctx.wsId) else { return nil }
             let oldFrames = ctx.engine.captureWindowFrames(in: ctx.wsId)
-            guard ctx.engine.moveColumn(
+            let result = ctx.engine.performColumnMove(
                 column,
                 target: target,
                 context: ctx.interactionContext(motion: ctx.motion),
                 state: &state,
                 preservingViewport: preservingViewport
-            ) else { return nil }
+            )
+            isAtEdge = result == .beyondEdge
+            guard result == .moved else { return nil }
             ctx.prepareCapturedAnimation(oldFrames: oldFrames)
             return NiriStructuralMutation(operation: .columnMoved)
         }
+        if case .unchanged = outcome, isAtEdge { return .atWorkspaceEdge }
+        return outcome
     }
 
     func moveOverviewColumn(

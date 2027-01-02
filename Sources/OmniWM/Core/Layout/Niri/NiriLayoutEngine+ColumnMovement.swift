@@ -5,6 +5,12 @@ import CoreGraphics
 import Foundation
 import QuartzCore
 
+enum NiriColumnMoveResult {
+    case moved
+    case beyondEdge
+    case unchanged
+}
+
 enum NiriColumnMoveTarget: Equatable {
     case direction(Direction)
     case first
@@ -54,17 +60,27 @@ extension NiriLayoutEngine {
         state: inout ViewportState,
         preservingViewport: Bool = false
     ) -> Bool {
+        performColumnMove(
+            column, target: target, context: context, state: &state, preservingViewport: preservingViewport
+        ) == .moved
+    }
+
+    func performColumnMove(
+        _ column: NiriContainer,
+        target: NiriColumnMoveTarget,
+        context: NiriInteractionContext,
+        state: inout ViewportState,
+        preservingViewport: Bool = false
+    ) -> NiriColumnMoveResult {
         assertSanctionedMutation()
-        guard let targetIdx = durableMoveTargetIndex(for: column, target: target, context: context) else {
-            return false
+        switch durableMoveTarget(for: column, target: target, context: context) {
+        case let .index(index):
+            return moveColumn(
+                column, to: index, context: context, state: &state, preservingViewport: preservingViewport
+            ) ? .moved : .unchanged
+        case .beyondEdge: return .beyondEdge
+        case nil: return .unchanged
         }
-        return moveColumn(
-            column,
-            to: targetIdx,
-            context: context,
-            state: &state,
-            preservingViewport: preservingViewport
-        )
     }
 
     func moveColumnPreservingFocus(
@@ -78,7 +94,7 @@ extension NiriLayoutEngine {
         if column === focused {
             return moveColumn(column, target: target, context: context, state: &state)
         }
-        guard let targetIdx = durableMoveTargetIndex(for: column, target: target, context: context),
+        guard case let .index(targetIdx) = durableMoveTarget(for: column, target: target, context: context),
               let currentIdx = columnIndex(of: column, in: context.workspaceId),
               targetIdx != currentIdx,
               let root = root(for: context.workspaceId)
@@ -108,11 +124,22 @@ extension NiriLayoutEngine {
         return true
     }
 
-    private func durableMoveTargetIndex(
+    func isOutermostColumn(_ column: NiriContainer, step: Int, in workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        let projectedColumns = projectedColumns(in: workspaceId)
+        guard let index = projectedColumns.firstIndex(where: { $0.column === column }) else { return false }
+        return !projectedColumns.indices.contains(index + step)
+    }
+
+    private enum DurableMoveTarget {
+        case index(Int)
+        case beyondEdge
+    }
+
+    private func durableMoveTarget(
         for column: NiriContainer,
         target: NiriColumnMoveTarget,
         context: NiriInteractionContext
-    ) -> Int? {
+    ) -> DurableMoveTarget? {
         let projectedColumns = projectedColumns(in: context.workspaceId)
         guard let currentProjectedIndex = projectedColumns.firstIndex(where: { $0.column === column }) else {
             return nil
@@ -120,7 +147,9 @@ extension NiriLayoutEngine {
         let targetProjectedIndex: Int
         switch target {
         case let .direction(direction):
-            guard let step = direction.primaryStep(for: context.orientation) else { return nil }
+            guard let step = direction.primaryStep(for: context.orientation),
+                  projectedColumns.indices.contains(currentProjectedIndex + step)
+            else { return .beyondEdge }
             targetProjectedIndex = currentProjectedIndex + step
         case .first:
             targetProjectedIndex = 0
@@ -130,7 +159,7 @@ extension NiriLayoutEngine {
             targetProjectedIndex = min(oneBasedIndex <= 1 ? 0 : oneBasedIndex - 1, projectedColumns.count - 1)
         }
         guard projectedColumns.indices.contains(targetProjectedIndex) else { return nil }
-        return projectedColumns[targetProjectedIndex].durableIndex
+        return .index(projectedColumns[targetProjectedIndex].durableIndex)
     }
 
     func primaryPositions(

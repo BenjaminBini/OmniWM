@@ -28,15 +28,16 @@ final class OverviewStructuralActions {
         case .move: wmController?.settings.focus.moveCrossesMonitorAtEdge == true
         default: CommandHandler.layoutChangeCoverage(of: command) == .everyNiriWorkspace
         }
-        let start = changeStart(for: selectedHandle, coveringTransfers: transfers)
-        let result = applyStructuralHotkey(command, selectedHandle: selectedHandle)
+        var start = changeStart(for: selectedHandle, coveringTransfers: transfers)
+        let result = applyStructuralHotkey(command, selectedHandle: selectedHandle, widening: &start)
         if case let .changed(mutation) = result { record(mutation, since: start) }
         return result
     }
 
     private func applyStructuralHotkey(
         _ command: HotkeyCommand,
-        selectedHandle: WindowHandle
+        selectedHandle: WindowHandle,
+        widening changeStart: inout ChangeStart?
     ) -> StructuralMutationOutcome? {
         guard let wmController,
               let entry = windowFacts.visibleManagedEntry(for: selectedHandle),
@@ -65,10 +66,16 @@ final class OverviewStructuralActions {
             guard isNiri else {
                 return moveDwindle(selectedHandle, direction: direction, in: workspaceId, swapping: true)
             }
-            return wmController.niriLayoutHandler.moveOverviewColumn(
-                containing: selectedHandle,
-                target: .direction(direction)
+            let outcome = wmController.niriLayoutHandler.moveOverviewColumn(
+                containing: selectedHandle, target: .direction(direction)
             )
+            let navigation = wmController.workspaceNavigationHandler
+            guard case .atWorkspaceEdge = outcome, wmController.settings.focus.moveCrossesMonitorAtEdge,
+                  let destination = navigation.columnDestination(beyondEdgeOf: selectedHandle, direction: direction)
+            else { return outcome }
+            let start = changeStart?.niri
+            changeStart?.niri = wmController.niriLayoutHandler.covering(destination.workspaceId, in: start)
+            return navigation.moveColumn(containing: selectedHandle, to: destination)
         case let .windowMovement(action):
             return performWindowMovement(
                 action,

@@ -85,6 +85,7 @@ extension NiriLayoutEngine {
         _ column: NiriContainer,
         from sourceWorkspaceId: WorkspaceDescriptor.ID,
         to destination: NiriWorkspaceDestination,
+        placement: NiriColumnPlacement = .append,
         sourceState: inout ViewportState,
         targetState: inout ViewportState
     ) -> WorkspaceMoveResult? {
@@ -93,7 +94,7 @@ extension NiriLayoutEngine {
         guard sourceWorkspaceId != targetWorkspaceId else { return nil }
 
         guard let sourceWorkspaceState = states[sourceWorkspaceId],
-              columnIndex(of: column, in: sourceWorkspaceId) != nil
+              let sourceColumnIndex = columnIndex(of: column, in: sourceWorkspaceId)
         else {
             return nil
         }
@@ -111,23 +112,23 @@ extension NiriLayoutEngine {
         removeEmptyColumnsIfWorkspaceEmpty(in: targetRoot)
 
         let allCols = columns(in: sourceWorkspaceId)
-        let sourceColumnIndex = columnIndex(of: column, in: sourceWorkspaceId)
-        var fallbackSelection: NodeId?
-        if let colIdx = sourceColumnIndex {
-            if colIdx > 0 {
-                fallbackSelection = allCols[colIdx - 1].firstChild()?.id
-            } else if allCols.count > 1 {
-                fallbackSelection = allCols[1].firstChild()?.id
-            }
-        }
+        let neighborIndex = sourceColumnIndex > 0 ? sourceColumnIndex - 1 : 1
+        let fallbackSelection = neighborIndex < allCols.count ? allCols[neighborIndex].firstChild()?.id : nil
 
         cancelInteractions(for: Set(movedWindows.map(\.id)), in: sourceWorkspaceId)
 
         column.detach()
-        if let sourceColumnIndex, sourceColumnIndex < sourceState.activeColumnIndex {
+        column.stopAnimations()
+        for window in movedWindows { window.stopMoveAnimations() }
+        if sourceColumnIndex < sourceState.activeColumnIndex {
             sourceState.activeColumnIndex -= 1
         }
-        targetRoot.appendChild(column)
+        insertColumn(column, at: placement, in: targetWorkspaceId)
+        if targetRoot.columns.count > 1, let index = columnIndex(of: column, in: targetWorkspaceId),
+           index <= targetState.activeColumnIndex
+        {
+            targetState.activeColumnIndex += 1
+        }
         column.invalidateCachedPrimarySpan(orientation: destination.orientation)
 
         for window in movedWindows {

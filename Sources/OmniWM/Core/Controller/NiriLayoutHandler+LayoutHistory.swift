@@ -72,6 +72,20 @@ extension NiriLayoutHandler {
         )
     }
 
+    func covering(_ other: WorkspaceDescriptor.ID, in start: NiriLayoutChangeStart?) -> NiriLayoutChangeStart? {
+        guard let start, start.snapshots[other] == nil, let engine = controller?.niriEngine else { return start }
+        var snapshots = start.snapshots
+        snapshots[other] = engine.layoutSnapshot(in: other, focused: focusedToken(in: other)) ?? .empty
+        return NiriLayoutChangeStart(
+            workspaceId: start.workspaceId,
+            snapshots: snapshots,
+            startedAt: start.startedAt,
+            userActionCount: start.userActionCount,
+            sizes: start.sizes.merging(engine.windowSizes(in: other)) { here, _ in here },
+            coversEveryNiriWorkspace: start.coversEveryNiriWorkspace
+        )
+    }
+
     private func captureEveryOtherNiriWorkspace(
         into snapshots: inout [WorkspaceDescriptor.ID: NiriLayoutSnapshot],
         sizes: inout [WindowToken: CGSize],
@@ -168,11 +182,15 @@ extension NiriLayoutHandler {
                 transferWindow(token, to: away.workspaceId)
             }
         }
-        let broughtBack = transfers.bringIn.last?.token
+        let manager = controller.workspaceManager
+        let broughtBack = Self.focus(among: transfers.bringIn.lazy.map(\.token), entry.focused, in: manager)
         let keyboardFocus = focus == .overview ? nil : controller.focusedManagedTokenForCommand()
         let followed = focus == .overview || broughtBack != nil ? nil : transfers.sendAway
             .last { isShownOnADisplay($0.workspaceId) }
-            .flatMap { away in away.tokens.last.map { (token: $0, workspaceId: away.workspaceId) } }
+            .flatMap { away in
+                Self.focus(among: away.tokens, focused, or: away.snapshot.focused, in: manager)
+                    .map { (token: $0, workspaceId: away.workspaceId) }
+            }
             .flatMap { followed in focus == .restore || followed.token == keyboardFocus ? followed : nil }
         let stepped = applyLayoutHistoryStep(
             in: workspaceId,
@@ -234,10 +252,26 @@ extension NiriLayoutHandler {
         return selected.flatMap { engine.findNode(by: $0, in: workspaceId) as? NiriWindow }?.token
     }
 
+    private static func focus(
+        among tokens: some Sequence<WindowToken>, _ wanted: WindowToken?, or saved: WindowToken? = nil,
+        in manager: WorkspaceManager
+    ) -> WindowToken? {
+        var last: WindowToken?
+        var hasSaved = false
+        for token in tokens where !manager.isWindowSuppressedByMacOS(token) {
+            if token == wanted { return token }
+            hasSaved = hasSaved || token == saved
+            last = token
+        }
+        return hasSaved ? saved : last
+    }
+
     private func transferWindow(_ token: WindowToken, to workspaceId: WorkspaceDescriptor.ID) {
         guard let controller, let handle = controller.workspaceManager.handle(for: token) else { return }
         let navigation = controller.workspaceNavigationHandler
-        guard let mutation = navigation.moveWindow(handle: handle, toWorkspaceId: workspaceId).mutation else { return }
+        guard let mutation = navigation.moveWindow(
+            handle: handle, toWorkspaceId: workspaceId, includingHidden: true
+        ).mutation else { return }
         navigation.finishWorkspaceMove(mutation, focusPolicy: .retainCurrent)
     }
 
@@ -265,7 +299,9 @@ extension NiriLayoutHandler {
                 orientation: orientation
             )
             let kept = keepingFocus ? focused.flatMap { engine.findNode(for: $0, in: wsId) == nil ? nil : $0 } : nil
-            if let token = kept ?? step.focused ?? focused, let window = engine.findNode(for: token, in: wsId) {
+            let restored = step.focused
+                .flatMap { controller.workspaceManager.isWindowSuppressedByMacOS($0) ? nil : $0 }
+            if let token = kept ?? restored ?? focused, let window = engine.findNode(for: token, in: wsId) {
                 if token != focused { fronted = window }
                 selectRestoredWindow(window, engine: engine, context: context, state: &state)
             }

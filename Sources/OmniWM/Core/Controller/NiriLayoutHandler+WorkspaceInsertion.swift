@@ -50,9 +50,7 @@ extension NiriLayoutHandler {
             return false
         }
 
-        let projectedColumns = engine.projectedColumns(in: workspaceId)
-        guard let index = projectedColumns.firstIndex(where: { $0.column === column }) else { return false }
-        return step > 0 ? index == projectedColumns.count - 1 : index == 0
+        return engine.isOutermostColumn(column, step: step, in: workspaceId)
     }
 
     func withNiriWorkspaceContext(

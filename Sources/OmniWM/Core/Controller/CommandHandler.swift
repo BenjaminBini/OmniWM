@@ -122,7 +122,7 @@ final class CommandHandler {
         case let .column(action): return handler.perform(action, controller: controller)
         case let .monitorFocus(action): return handler.perform(action, source: source, controller: controller)
         case let .fullscreen(action): return handler.perform(action, controller: controller)
-        case let .moveColumn(direction): handler.moveContainer(direction: direction)
+        case let .moveColumn(direction): handler.moveContainer(direction: direction, widening: &changeStart)
         case let .sizing(action): return handler.perform(action, controller: controller)
         case let .dwindle(action): return handler.perform(action, controller: controller)
         case .paletteShortcut,
@@ -193,7 +193,7 @@ extension CommandHandler {
             controller?.dwindleLayoutHandler.moveWindow(direction: direction) ?? .blocked
         case .niri,
              .defaultLayout:
-            moveWindowInNiri(direction: direction)
+            controller?.niriLayoutHandler.moveWindow(direction: direction) ?? .blocked
         }
     }
 
@@ -230,14 +230,18 @@ extension CommandHandler {
         }
     }
 
-    private func moveContainer(direction: Direction) {
-        switch currentLayoutType() {
-        case .dwindle:
-            _ = controller?.dwindleLayoutHandler.swapWindow(direction: direction)
-        case .niri,
-             .defaultLayout:
-            controller?.niriLayoutHandler.moveColumn(direction: direction)
+    private func moveContainer(direction: Direction, widening changeStart: inout NiriLayoutChangeStart?) {
+        guard let controller else { return }
+        guard currentLayoutType() != .dwindle else {
+            _ = controller.dwindleLayoutHandler.swapWindow(direction: direction)
+            return
         }
+        let niri = controller.niriLayoutHandler
+        guard let handle = niri.selectedWindowHandleInActiveWorkspace() else { return }
+        let outcome = niri.moveColumn(containing: handle, direction: direction)
+        niri.commitNormalStructuralMutation(outcome)
+        guard case .atWorkspaceEdge = outcome, controller.settings.focus.moveCrossesMonitorAtEdge else { return }
+        controller.workspaceNavigationHandler.moveColumnAcrossMonitorAtEdge(handle, direction, widening: &changeStart)
     }
 
     func focusWindowWrapping(direction: Direction) {
@@ -262,10 +266,6 @@ extension CommandHandler {
              .defaultLayout:
             controller?.niriLayoutHandler.toggleFullscreen()
         }
-    }
-
-    private func moveWindowInNiri(direction: Direction) -> WindowMoveOutcome {
-        controller?.niriLayoutHandler.moveWindow(direction: direction) ?? .blocked
     }
 
     func toggleNativeFullscreenForFocused() {

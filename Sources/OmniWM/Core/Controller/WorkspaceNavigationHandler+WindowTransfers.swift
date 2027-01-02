@@ -169,12 +169,13 @@ extension WorkspaceNavigationHandler {
         handle: WindowHandle,
         toWorkspaceId targetWsId: WorkspaceDescriptor.ID,
         placement: NiriColumnPlacement? = nil,
-        dwindlePlacement: DwindleTransferPlacement = .defaultPlacement
+        dwindlePlacement: DwindleTransferPlacement = .defaultPlacement,
+        includingHidden: Bool = false
     ) -> StructuralMutationOutcome {
         guard let controller,
               controller.workspaceManager.descriptor(for: targetWsId) != nil,
               controller.workspaceManager.monitorForWorkspace(targetWsId) != nil,
-              !controller.workspaceManager.isWindowSuppressedByMacOS(handle.id)
+              includingHidden || !controller.workspaceManager.isWindowSuppressedByMacOS(handle.id)
         else {
             return .unchanged
         }
